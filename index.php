@@ -26,10 +26,13 @@ function ea_get($url) {
             'Origin: https://www.ea.com',
         ],
     ]);
+$body = curl_exec($ch);
+$code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+$error = curl_error($ch);
 
-    $body = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    $error = curl_error($ch);
+error_log("EA DIAGNOSTIC | HTTP: $code | CURL: $error | BODY: " . substr((string)$body, 0, 300));
+
+curl_close($ch);
 
     curl_close($ch);
 
