@@ -11,23 +11,32 @@ $CACHE     = __DIR__ . '/cache.json';
 $HISTORY   = __DIR__ . '/history.json';
 $CACHE_TTL = 300;
 
+
 function ea_get($url) {
     $ch = curl_init($url);
+
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 15,
-        CURLOPT_HTTPHEADER     => [
-            'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-            'Accept: application/json, text/plain, */*',
-            'Accept-Language: es-ES,es;q=0.9',
-            'Referer: https://www.ea.com/es-es/games/ea-sports-fc/clubs',
+        CURLOPT_TIMEOUT => 20,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_HTTPHEADER => [
+            'Accept: application/json',
+            'User-Agent: Mozilla/5.0',
+            'Referer: https://www.ea.com/',
             'Origin: https://www.ea.com',
         ],
     ]);
+
     $body = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $error = curl_error($ch);
+
     curl_close($ch);
+
+    error_log("EA DIAGNOSTIC | HTTP: $code | CURL: $error | BODY: " . substr((string)$body, 0, 300));
+
     if ($code !== 200 || !$body) return null;
+
     return json_decode($body, true);
 }
 
