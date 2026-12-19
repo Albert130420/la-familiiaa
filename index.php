@@ -10,36 +10,51 @@ $PLATFORM  = 'common-gen5';
 $CACHE     = __DIR__ . '/cache.json';
 $HISTORY   = __DIR__ . '/history.json';
 $CACHE_TTL = 300;
+$EA_DEBUG = [];
 
+// Si EA bloquea al servidor del hosting, el navegador del visitante puede
+// traer los datos y guardarlos aqui como cache para todo el grupo.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_GET['action'] ?? '') === 'save_cache') {
+    $in = json_decode(file_get_contents('php://input'), true);
+    $membersIn = $in['members']['members'] ?? null;
+    if (is_array($membersIn) && count($membersIn) > 0) {
+        $payload = [
+            'fetched_at' => time(),
+            'overall'    => $in['overall'][0] ?? null,
+            'members'    => $membersIn,
+            'matches'    => $in['matches'] ?? [],
+        ];
+        file_put_contents($CACHE, json_encode($payload));
+        header('Content-Type: application/json');
+        echo json_encode(['ok' => true]);
+    } else {
+        http_response_code(400);
+        header('Content-Type: application/json');
+        echo json_encode(['ok' => false]);
+    }
+    exit;
+}
 
 function ea_get($url) {
     $ch = curl_init($url);
-
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 20,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_HTTPHEADER => [
-            'Accept: application/json',
-            'User-Agent: Mozilla/5.0',
-            'Referer: https://www.ea.com/',
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_HTTPHEADER     => [
+            'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+            'Accept: application/json, text/plain, */*',
+            'Accept-Language: es-ES,es;q=0.9',
+            'Referer: https://www.ea.com/es-es/games/ea-sports-fc/clubs',
             'Origin: https://www.ea.com',
         ],
     ]);
-$body = curl_exec($ch);
-$code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-$error = curl_error($ch);
-
-error_log("EA DIAGNOSTIC | HTTP: $code | CURL: $error | BODY: " . substr((string)$body, 0, 300));
-
-curl_close($ch);
-
+    $body = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $err  = curl_error($ch);
     curl_close($ch);
-
-    error_log("EA DIAGNOSTIC | HTTP: $code | CURL: $error | BODY: " . substr((string)$body, 0, 300));
-
+    global $EA_DEBUG;
+    $EA_DEBUG[] = ['url' => $url, 'code' => $code, 'error' => $err, 'bytes' => $body ? strlen($body) : 0];
     if ($code !== 200 || !$body) return null;
-
     return json_decode($body, true);
 }
 
@@ -211,7 +226,8 @@ $totalGA = array_sum(array_map(fn($p) => num($p, 'goals') + num($p, 'assists'), 
 <div class="sub">EA Sports FC Clubs · se actualiza sola cada 5 minutos · <a href="?refresh=1">actualizar ahora</a></div>
 
 <?php if (!$data): ?>
-  <div class="warn">EA no ha respondido ahora mismo y todavía no hay datos guardados. Recarga en un minuto.</div>
+  <div class="warn" id="ea-status">EA no ha respondido al servidor del hosting y todavía no hay datos guardados. Intentando traerlos desde tu navegador…</div>
+  <?php if (isset($_GET['debug'])): ?><pre><?= h(json_encode($EA_DEBUG, JSON_PRETTY_PRINT)) ?></pre><?php endif; ?>
 <?php else: ?>
   <?php if ($stale): ?><div class="warn">EA está bloqueando la actualización; estás viendo los últimos datos guardados (<?= date('d/m/Y H:i', $data['fetched_at']) ?>).</div><?php endif; ?>
 
@@ -339,6 +355,29 @@ $totalGA = array_sum(array_map(fn($p) => num($p, 'goals') + num($p, 'assists'), 
   <?php else: ?><p class="sub">El histórico se irá llenando solo: la página guarda una foto de los datos cada día.</p><?php endif; ?>
 
   <p class="sub">Datos públicos de EA Sports FC Clubs · última actualización: <?= date('d/m/Y H:i', $data['fetched_at'] ?? time()) ?></p>
+<?php endif; ?>
+<?php if (!$data || $stale): ?>
+<script>
+(async () => {
+  const status = document.getElementById('ea-status');
+  if (Date.now() - (+sessionStorage.getItem('ea-tried') || 0) < 240000) { if (status) status.textContent = 'EA sigue sin responder ni al hosting ni a tu navegador. Prueba a recargar en unos minutos.'; return; }
+  sessionStorage.setItem('ea-tried', String(Date.now()));
+  const base = 'https://proclubs.ea.com/api/fc';
+  const club = '<?= $CLUB_ID ?>', platform = '<?= $PLATFORM ?>';
+  try {
+    const [overall, members, matches] = await Promise.all([
+      fetch(base + '/clubs/overallStats?platform=' + platform + '&clubIds=' + club).then(r => r.json()),
+      fetch(base + '/members/stats?platform=' + platform + '&clubId=' + club).then(r => r.json()),
+      fetch(base + '/clubs/matches?platform=' + platform + '&clubIds=' + club + '&matchType=leagueMatch&maxResultCount=10').then(r => r.json())
+    ]);
+    const res = await fetch('?action=save_cache', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({overall, members, matches})});
+    if (res.ok) location.reload();
+    else if (status) status.textContent = 'Tu navegador sí trajo los datos de EA, pero el hosting no dejó guardarlos.';
+  } catch (e) {
+    if (status) status.textContent = 'EA tampoco ha dejado traer los datos desde tu navegador. Prueba a recargar en unos minutos.';
+  }
+})();
+</script>
 <?php endif; ?>
 </body>
 </html>
